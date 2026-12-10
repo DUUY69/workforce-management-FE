@@ -31,6 +31,7 @@ export default function AttendanceManagerDayTable({
   workDate,
   rows = [],
   pendingCount = 0,
+  isAdmin = false,
   loading = false,
   eodLoading = false,
   onConfirmRow,
@@ -39,6 +40,7 @@ export default function AttendanceManagerDayTable({
   onDelete,
   onManualRecord,
   onEditConfirmed,
+  onViewAdjustment,
   onShowFaceHistory,
 }) {
   const totals = useMemo(() => {
@@ -67,7 +69,9 @@ export default function AttendanceManagerDayTable({
             Chấm công — {formatDateVi(workDate)}
           </Typography>
           <Typography variant="small" className="text-blue-gray-500 text-xs mt-0.5 block">
-            QL xác nhận giờ NV bấm (24h). NV quên chấm → bấm «Chấm hộ».
+            {isAdmin
+              ? "Admin có thể xác nhận, chấm hộ, sửa giờ hoặc duyệt giải trình từ QL."
+              : "QL xác nhận đúng giờ gợi ý (24h). Cần chấm hộ hoặc sửa giờ → gửi giải trình lên Admin duyệt."}
           </Typography>
           {rows.length > 0 && (
             <Typography variant="small" className="text-green-800 text-xs mt-1 block font-medium">
@@ -156,64 +160,86 @@ export default function AttendanceManagerDayTable({
                     <Chip size="sm" color={st.color} value={st.label} className="normal-case mx-auto w-fit" />
                   </td>
                   <td className="px-3 py-2.5 text-center whitespace-nowrap">
-                    {isPending && (
-                      <Button
-                        size="sm"
-                        color="amber"
-                        className="normal-case py-1 px-3"
-                        onClick={() => onConfirmRow?.(row)}
-                      >
-                        Xác nhận
-                      </Button>
-                    )}
-                    {row.punchStatus === "None" && (
-                      <div className="flex flex-col items-center gap-1">
+                    <div className="flex flex-col items-center gap-1">
+                      {row.pendingAdjustmentRequestId && (
+                        <button
+                          type="button"
+                          onClick={() => onViewAdjustment?.(row.pendingAdjustmentRequestId)}
+                          className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-0.5 hover:bg-amber-100"
+                          title="Xem giải trình đang chờ Admin duyệt"
+                        >
+                          Chờ Admin duyệt ({row.pendingAdjustmentCheckIn}–{row.pendingAdjustmentCheckOut})
+                        </button>
+                      )}
+                      {isPending && (
+                        <Button
+                          size="sm"
+                          color="amber"
+                          className="normal-case py-1 px-3"
+                          onClick={() => onConfirmRow?.(row)}
+                        >
+                          Xác nhận
+                        </Button>
+                      )}
+                      {row.punchStatus === "None" && (
+                        <>
+                          {(isAdmin || !row.pendingAdjustmentRequestId) && (
+                            <button
+                              type="button"
+                              onClick={() => onManualRecord?.(row)}
+                              className="text-xs text-green-700 font-semibold hover:underline"
+                            >
+                              {isAdmin ? "Chấm hộ" : "Giải trình chấm hộ"}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onMarkAbsent?.(row)}
+                            className="text-xs text-red-600 font-medium hover:underline"
+                          >
+                            Vắng
+                          </button>
+                        </>
+                      )}
+                      {row.punchStatus === "Open" && (isAdmin || !row.pendingAdjustmentRequestId) && (
                         <button
                           type="button"
                           onClick={() => onManualRecord?.(row)}
-                          className="text-xs text-green-700 font-semibold hover:underline"
-                        >
-                          Chấm hộ
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onMarkAbsent?.(row)}
-                          className="text-xs text-red-600 font-medium hover:underline"
-                        >
-                          Vắng
-                        </button>
-                      </div>
-                    )}
-                    {row.punchStatus === "Open" && (
-                      <button
-                        type="button"
-                        onClick={() => onManualRecord?.(row)}
-                        className="text-xs text-blue-700 font-semibold hover:underline"
-                      >
-                        Sửa giờ
-                      </button>
-                    )}
-                    {row.punchStatus === "Confirmed" && row.attendanceId && (
-                      <div className="flex flex-col items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => onEditConfirmed?.(row)}
                           className="text-xs text-blue-700 font-semibold hover:underline"
                         >
-                          Sửa
+                          {isAdmin ? "Sửa giờ" : "Giải trình sửa giờ"}
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => onDelete?.(row.attendanceId)}
-                          className="text-xs text-red-500 hover:underline"
-                        >
-                          Xóa
-                        </button>
-                      </div>
-                    )}
-                    {!isPending && row.punchStatus !== "None" && row.punchStatus !== "Confirmed" && (
-                      <span className="text-xs text-blue-gray-400">—</span>
-                    )}
+                      )}
+                      {row.punchStatus === "Confirmed" && row.attendanceId && (
+                        <>
+                          {(isAdmin || !row.pendingAdjustmentRequestId) && (
+                            <button
+                              type="button"
+                              onClick={() => onEditConfirmed?.(row)}
+                              className="text-xs text-blue-700 font-semibold hover:underline"
+                            >
+                              {isAdmin ? "Sửa" : "Giải trình sửa giờ"}
+                            </button>
+                          )}
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => onDelete?.(row.attendanceId)}
+                              className="text-xs text-red-500 hover:underline"
+                            >
+                              Xóa
+                            </button>
+                          )}
+                        </>
+                      )}
+                      {!isPending &&
+                        row.punchStatus !== "None" &&
+                        row.punchStatus !== "Open" &&
+                        row.punchStatus !== "Confirmed" &&
+                        !row.pendingAdjustmentRequestId && (
+                          <span className="text-xs text-blue-gray-400">—</span>
+                        )}
+                    </div>
                   </td>
                 </tr>
               );

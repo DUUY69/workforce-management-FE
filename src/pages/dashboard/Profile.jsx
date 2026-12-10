@@ -5,10 +5,12 @@ import api from "@/api";
 import { MobileField, MobileTextInput, MobileSelect } from "@/components/mobile/MobileCard";
 import { formatHourlyRate, formatMoney } from "@/utils/formatMoney";
 import { formatDateVi, formatTenureVi } from "@/utils/dates";
+import ChangePasswordModal from "@/components/ChangePasswordModal";
 
 export default function Profile() {
   const { currentUser, refreshUser } = useAuth();
   const [tab, setTab] = useState("info");
+  const [pwOpen, setPwOpen] = useState(false);
 
   // ── Bank ─────────────────────────────────────────────────────────────────
   const [bankForm, setBankForm] = useState({ bankAccountNo: "", bankName: "", bankAccountName: "" });
@@ -186,6 +188,20 @@ export default function Profile() {
               </Button>
             </div>
           </div>
+
+          {/* Bảo mật tài khoản */}
+          <div className="rounded-xl border border-blue-gray-100 overflow-hidden">
+            <div className="bg-blue-gray-50 px-4 py-2 text-xs font-semibold text-blue-gray-600 uppercase tracking-wide">Bảo mật tài khoản</div>
+            <div className="p-4 flex flex-wrap items-center justify-between gap-3">
+              <Typography variant="small" className="text-blue-gray-600">
+                Đổi mật khẩu đăng nhập cho tài khoản <span className="font-semibold">{currentUser.username}</span>.
+              </Typography>
+              <Button size="sm" variant="outlined" color="blue" onClick={() => setPwOpen(true)}>
+                Đổi mật khẩu
+              </Button>
+            </div>
+          </div>
+          <ChangePasswordModal open={pwOpen} onClose={() => setPwOpen(false)} />
         </div>
       )}
 

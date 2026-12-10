@@ -13,7 +13,7 @@ import {
 import api from "@/api";
 import { fetchStores } from "@/utils/storesApi";
 import { formatMoney } from "@/utils/formatMoney";
-import { formatDateVi } from "@/utils/dates";
+import { formatDateVi, getStandardWorkDaysInMonth } from "@/utils/dates";
 import { useAuth } from "@/context/AuthContext";
 import {
   TrendLineChart,
@@ -509,8 +509,9 @@ export default function OperationsDashboard() {
     const hourly = laborRows.length - monthly;
     return { monthly, hourly };
   }, [laborRows]);
+  const standardCong = getStandardWorkDaysInMonth(laborYear, laborMonth);
   const avgCong = laborTotals.count > 0 ? laborTotals.cong / laborTotals.count : 0;
-  const congProgress = Math.min(100, Math.round((avgCong / 26) * 100));
+  const congProgress = Math.min(100, Math.round((avgCong / standardCong) * 100));
 
   if (viewMode === "day" && loading && !data) {
     return (
@@ -622,11 +623,11 @@ export default function OperationsDashboard() {
               onClick={() => document.getElementById("dash-store-status")?.scrollIntoView({ behavior: "smooth" })} />
             <KpiCard icon={<ClockIcon className="w-3.5 h-3.5 text-green-600" />} label="Tổng giờ" value={`${laborTotals.hours.toFixed(1)}h`} color="green" />
             <KpiCard icon={<CalendarDaysIcon className="w-3.5 h-3.5 text-amber-600" />} label="Tổng công" value={laborTotals.cong.toFixed(1)} color="amber"
-              sub={`TB ${avgCong.toFixed(1)}/26`} />
+              sub={`TB ${avgCong.toFixed(1)}/${standardCong}`} />
             <KpiCard icon={<CheckCircleIcon className="w-3.5 h-3.5 text-indigo-600" />} label="Theo tháng" value={monthPayShare.monthly} color="blue"
               sub={`${monthPayShare.hourly} theo giờ`} />
             <KpiCard icon={<ChartBarIcon className="w-3.5 h-3.5 text-green-600" />} label="% công TB" value={`${congProgress}%`} color="green"
-              sub="so với 26 công" />
+              sub={`so với ${standardCong} công`} />
             <KpiCard icon={<UserGroupIcon className="w-3.5 h-3.5 text-teal-600" />} label="Giờ/NV" value={laborTotals.count ? `${(laborTotals.hours / laborTotals.count).toFixed(1)}h` : "0h"} color="green" />
             <KpiCard icon={<BanknotesIcon className="w-3.5 h-3.5 text-purple-600" />} label="Cần trả" value={formatMoney(laborTotals.pay)} color="purple"
               sub="theo công confirm"
@@ -1164,7 +1165,7 @@ export default function OperationsDashboard() {
         <div className="text-[9px] text-blue-gray-600 px-2 pt-1.5 pb-1 border-b border-blue-gray-50 space-y-0.5">
           <p>
             <strong>Cần trả</strong> = tiền theo <strong>công đã confirm</strong> (QL đã duyệt chấm công) — không phải dự kiến theo ca.
-            {" "}Tháng cứng: 8h ≈ 1 công, đủ 26 công = full; Part-time: theo giờ. Chưa gồm PC / thưởng / BH trên bảng lương chính thức.
+            {" "}Tháng cứng: 8h ≈ 1 công, đủ {standardCong} công = full; Part-time: theo giờ. Chưa gồm PC / thưởng / BH trên bảng lương chính thức.
           </p>
           <p>
             {viewMode === "month"
@@ -1250,7 +1251,7 @@ export default function OperationsDashboard() {
                     <td className="py-0.5 px-1 text-center">{Number(r.workedHours).toFixed(1)}h</td>
                     <td className="py-0.5 px-1 text-[9px] text-blue-gray-600" title={formatRateLabel(r)}>
                       {r.salaryType === "Monthly" ? (
-                        <span><span className="font-semibold text-indigo-700">Theo công</span> · {(Number(r.baseRate) / 1e6).toFixed(1)}tr/26</span>
+                        <span><span className="font-semibold text-indigo-700">Theo công</span> · {(Number(r.baseRate) / 1e6).toFixed(1)}tr/{standardCong}</span>
                       ) : (
                         <span><span className="font-semibold text-teal-700">Theo giờ</span> · {Number(r.baseRate).toLocaleString("en-US")}đ/h</span>
                       )}

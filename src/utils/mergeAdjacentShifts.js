@@ -124,6 +124,12 @@ export function mergeDayBoardRows(rows = []) {
       continue;
     }
     cur.scheduledEnd = end;
+    if (!cur.pendingAdjustmentRequestId && r.pendingAdjustmentRequestId) {
+      cur.pendingAdjustmentRequestId = r.pendingAdjustmentRequestId;
+      cur.pendingAdjustmentType = r.pendingAdjustmentType;
+      cur.pendingAdjustmentCheckIn = r.pendingAdjustmentCheckIn;
+      cur.pendingAdjustmentCheckOut = r.pendingAdjustmentCheckOut;
+    }
   }
 
   return blocks;

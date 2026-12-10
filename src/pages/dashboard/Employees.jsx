@@ -1,3 +1,5 @@
+import SalaryChangeRequestList from "@/components/SalaryChangeRequestList";
+import { MobileNotice } from "@/components/mobile/MobileCard";
 import { useState, useEffect, useMemo } from "react";
 import { useSortableTable } from "@/hooks/useSortableTable";
 import SortIcon from "@/components/SortIcon";
@@ -25,6 +27,9 @@ export default function Employees() {
   const canManageSalary = isAdmin || isManager;
   const canCreateEmployee = isAdmin || isManager;
   const [employees, setEmployees] = useState([]);
+  const [showSalaryRequests, setShowSalaryRequests] = useState(true);
+  const [requestRefresh, setRequestRefresh] = useState(0);
+  const [createMessage, setCreateMessage] = useState("");
   const [stores, setStores] = useState([]);
   const [salaryGrades, setSalaryGrades] = useState([]);
   const [insuranceRates, setInsuranceRates] = useState([]);
@@ -45,7 +50,7 @@ export default function Employees() {
     fullName: "", email: "", username: "", password: "", role: "Employee",
     phone: "", startDate: "", primaryStoreId: "", baseSalaryPerHour: "", coefficient: "1.0",
     bankAccountNo: "", bankName: "", bankAccountName: "",
-    salaryGradeId: "",
+    salaryGradeId: "", salaryProposalReason: "",
     educationLevel: "",
     address: "",
     insuranceMode: "None",
@@ -173,6 +178,8 @@ export default function Employees() {
       }
       
       setShowForm(false);
+      setCreateMessage(createRes.data.data?.salaryChangeRequestId ? "Đã tạo nhân viên. Lương khởi tạo đang chờ Admin duyệt." : "Đã tạo nhân viên.");
+      setRequestRefresh(k => k + 1);
       load();
     } catch (e) {
       const msg = e?.response?.data?.message || "Lỗi tạo nhân viên";
@@ -193,7 +200,7 @@ export default function Employees() {
         stores={stores}
         canEdit={canManageSalary}
         onClose={() => setDetailEmp(null)}
-        onSaved={load}
+        onSaved={() => { load(); setRequestRefresh(k => k + 1); }}
       />
 
       <StoreFaceEnrollModal
@@ -207,6 +214,11 @@ export default function Employees() {
         }}
       />
 
+      {createMessage && <div className="mb-3"><MobileNotice tone="info" onDismiss={() => setCreateMessage("")}>{createMessage}</MobileNotice></div>}
+      <Card className="border border-blue-gray-100 mb-4">
+        <div className="p-4 border-b"><button type="button" className="text-sm font-semibold text-blue-gray-800 py-2" onClick={() => setShowSalaryRequests(v => !v)} aria-expanded={showSalaryRequests}>Đề xuất bậc lương · {showSalaryRequests ? "Thu gọn" : "Mở"}</button></div>
+        {showSalaryRequests && <div className="p-4"><SalaryChangeRequestList stores={stores} refreshKey={requestRefresh} onReviewed={load} /></div>}
+      </Card>
       <Card className="border border-blue-gray-100">
         <div className="p-4 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <Typography variant="h6" color="blue-gray">Quản lý Nhân viên</Typography>
@@ -331,7 +343,7 @@ export default function Employees() {
               <MobileField guide="employee-date" label="Ngày vào làm" required>
                 <MobileTextInput type="date" value={form.startDate} onChange={(e) => setForm({ ...form, startDate: e.target.value })} />
               </MobileField>
-              <MobileField guide="employee-grade" label="Bậc lương" className="col-span-2 sm:col-span-3">
+              <MobileField guide="employee-grade" label={isAdmin ? "Bậc lương" : "Bậc lương đề xuất"} className="col-span-2 sm:col-span-3">
                 <MobileSelect
                   value={form.salaryGradeId}
                   onChange={(e) => {
@@ -340,11 +352,11 @@ export default function Employees() {
                     setForm({
                       ...form,
                       salaryGradeId: gid,
-                      baseSalaryPerHour: grade ? String(grade.value) : form.baseSalaryPerHour,
+                      baseSalaryPerHour: grade ? String(grade.value) : "",
                     });
                   }}
                 >
-                  <option value="">-- Chọn bậc lương hoặc nhập thủ công --</option>
+                  <option value="">-- Chọn bậc lương --</option>
                   {salaryGrades.filter((g) => g.type === "Hourly").length > 0 && (
                     <optgroup label="Theo giờ">
                       {salaryGrades.filter((g) => g.type === "Hourly").map((g) => (
@@ -361,14 +373,15 @@ export default function Employees() {
                   )}
                 </MobileSelect>
               </MobileField>
-              <MobileField label="Lương/giờ (thủ công)">
+              {isAdmin && <MobileField label="Lương/giờ (thủ công)">
                 <MobileTextInput
                   type="number"
                   value={form.baseSalaryPerHour}
                   onChange={(e) => setForm({ ...form, baseSalaryPerHour: e.target.value, salaryGradeId: "" })}
                   placeholder={form.salaryGradeId ? "Tự động từ bậc lương" : "Nhập thủ công..."}
                 />
-              </MobileField>
+              </MobileField>}
+              {!isAdmin && form.salaryGradeId && <MobileField label="Lý do đề xuất lương" required className="col-span-2 sm:col-span-3"><MobileTextInput value={form.salaryProposalReason} onChange={e => setForm({ ...form, salaryProposalReason: e.target.value })} /></MobileField>}
               <MobileField guide="employee-role" label="Vai trò">
                 {isAdmin ? (
                   <MobileSelect value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>

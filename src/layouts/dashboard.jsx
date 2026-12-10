@@ -1,10 +1,11 @@
 import { Routes, Route, NavLink, useNavigate } from "react-router-dom";
 import { useState } from "react";
 import { Typography, IconButton } from "@material-tailwind/react";
-import { Bars3Icon, XMarkIcon, ArrowRightOnRectangleIcon } from "@heroicons/react/24/solid";
+import { Bars3Icon, XMarkIcon, ArrowRightOnRectangleIcon, KeyIcon } from "@heroicons/react/24/solid";
 import { useAuth } from "@/context/AuthContext";
 import { dashboardRoutesConfig, getRoutesForRole } from "@/routes";
 import AdminWalkthrough from "@/components/AdminWalkthrough";
+import ChangePasswordModal from "@/components/ChangePasswordModal";
 import AssistantPanel from "@/widgets/assistant-panel";
 import { assistantPanelMarginClass, useAssistantPanel } from "@/widgets/assistant-panel-state";
 
@@ -12,6 +13,7 @@ export default function Dashboard() {
   const { currentUser, logout, isManager, effectiveRole, workMode, setWorkMode } = useAuth();
   const { open: assistantOpen } = useAssistantPanel();
   const [sideOpen, setSideOpen] = useState(false);
+  const [pwModalOpen, setPwModalOpen] = useState(false);
   const navigate = useNavigate();
   const menuItems = getRoutesForRole(effectiveRole);
 
@@ -95,6 +97,14 @@ export default function Dashboard() {
               </p>
             </div>
           </div>
+          <button
+            type="button"
+            onClick={() => { setSideOpen(false); setPwModalOpen(true); }}
+            className="flex items-center gap-2 w-full px-3 py-2 text-sm text-blue-gray-700 hover:bg-blue-gray-50 rounded-lg mb-1"
+          >
+            <KeyIcon className="w-4 h-4" />
+            Đổi mật khẩu
+          </button>
           <button onClick={handleLogout}
             className="flex items-center gap-2 w-full px-3 py-2 text-sm text-red-500 hover:bg-red-50 rounded-lg">
             <ArrowRightOnRectangleIcon className="w-4 h-4" />
@@ -168,6 +178,7 @@ export default function Dashboard() {
         </nav>
       )}
       <AssistantPanel />
+      <ChangePasswordModal open={pwModalOpen} onClose={() => setPwModalOpen(false)} />
     </div>
   );
 }

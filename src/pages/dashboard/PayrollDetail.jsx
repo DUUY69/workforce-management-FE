@@ -24,7 +24,7 @@ import {
 } from "@/utils/formatMoney";
 import { formatBankLine } from "@/components/BankInfoModal";
 import { buildReturnSearch } from "@/utils/urlFilters";
-import { formatPayrollDateTime } from "@/utils/dates";
+import { formatPayrollDateTime, getStandardWorkDaysInMonth } from "@/utils/dates";
 import { exportPayrollExcel } from "@/utils/exportPayrollExcel";
 import { fetchEmployeePositionMap } from "@/utils/employeeHelpers";
 
@@ -113,16 +113,17 @@ function editHoursDecimal(e, fallback) {
 }
 
 /** Ước lương gộp khi Admin đổi giờ/công/mức (không gồm phụ cấp ngày lễ đã cộng tay). */
-function estimateGross(d, { hours, cong, rate } = {}) {
+function estimateGross(d, { hours, cong, rate, standardCong = 26 } = {}) {
   const coef = Number(d.coefficient) > 0 ? Number(d.coefficient) : 1;
   const r = rate != null ? Number(rate) : Number(d.baseSalaryPerHour) || 0;
   if (!Number.isFinite(r) || r <= 0) return null;
   if (isMonthlySalary(d)) {
+    const std = Number(standardCong) > 0 ? Number(standardCong) : 26;
     const workedDays = cong != null ? Number(cong) : Number(d.workedDays) || 0;
     const monthlyPay = r * coef;
-    const congForPay = Math.min(workedDays, 26);
-    const missing = Math.max(0, 26 - congForPay);
-    return Math.max(0, Math.round(monthlyPay - (monthlyPay / 26) * missing));
+    const congForPay = Math.min(workedDays, std);
+    const missing = Math.max(0, std - congForPay);
+    return Math.max(0, Math.round(monthlyPay - (monthlyPay / std) * missing));
   }
   const h = hours != null ? Number(hours) : Number(d.workedHours) || 0;
   return Math.max(0, Math.round(h * r * coef));
@@ -276,6 +277,7 @@ export default function PayrollDetail() {
   useEffect(() => { load(); }, [id, employeeView]);
 
   const details = payroll?.details ?? [];
+  const standardCong = payroll?.standardWorkDays || getStandardWorkDaysInMonth(payroll?.year, payroll?.month);
   const { sorted, sortKey, sortDir, handleSort } = useSortableTable(details, "workedHours", "desc");
   const canEdit = (payroll?.status === "Draft" || isAdmin) && !employeeView;
   const myLine = employeeView ? details[0] : null;
@@ -331,10 +333,10 @@ export default function PayrollDetail() {
     };
     const rate = Number(d.baseSalaryPerHour) || 0;
     if (isMonthlySalary(d)) {
-      const g = estimateGross(d, { cong, rate });
+      const g = estimateGross(d, { cong, rate, standardCong });
       if (g != null) patch.grossSalary = formatAmount(g);
     } else {
-      const g = estimateGross(d, { hours: decimal, rate });
+      const g = estimateGross(d, { hours: decimal, rate, standardCong });
       if (g != null) patch.grossSalary = formatAmount(g);
     }
     patchEdit(d.id, patch);
@@ -346,7 +348,7 @@ export default function PayrollDetail() {
     if (isMonthlySalary(d) && raw !== "") {
       const cong = parseEditNumber(raw, d.workedDays);
       const rate = Number(d.baseSalaryPerHour) || 0;
-      const g = estimateGross(d, { cong, rate });
+      const g = estimateGross(d, { cong, rate, standardCong });
       if (g != null) patch.grossSalary = formatAmount(g);
     }
     patchEdit(d.id, patch);
@@ -738,7 +740,7 @@ export default function PayrollDetail() {
               )}
               {showGuide && (
                 <span className="text-blue-gray-600 text-[11px]">
-                  <strong>Ngày đi làm</strong>: số ngày có mặt (đếm 1/ngày) · <strong>Ngày công</strong>: quy đổi (~8h = 1 công) · Lương giờ theo giờ, lương tháng theo công (chuẩn 26).
+                  <strong>Ngày đi làm</strong>: số ngày có mặt (đếm 1/ngày) · <strong>Ngày công</strong>: quy đổi (~8h = 1 công) · Lương giờ theo giờ, lương tháng theo công (chuẩn {standardCong} công — tổng ngày tháng trừ Chủ nhật; QL nghỉ lễ vẫn tính 1 công, đi làm lễ x3).
                 </span>
               )}
             </div>

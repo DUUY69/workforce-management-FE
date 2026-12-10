@@ -1,3 +1,5 @@
+import SalaryChangeRequestList from "./SalaryChangeRequestList";
+import { MobileNotice as SalaryNotice } from "@/components/mobile/MobileCard";
 import { useEffect, useState, useMemo } from "react";
 import { Typography, Button, Chip } from "@material-tailwind/react";
 import { XMarkIcon, ChevronDownIcon, ChevronUpIcon } from "@heroicons/react/24/solid";
@@ -24,6 +26,11 @@ export default function SalaryModal({ open, employee, canEdit, onClose, onSaved 
   const [salaryGrades, setSalaryGrades] = useState([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [pending, setPending] = useState(true);
+  const [refresh, setRefresh] = useState(0);
+  const [clientRequestId, setClientRequestId] = useState(() => crypto.randomUUID());
   const [activeTab, setActiveTab] = useState("history"); // "history" | "payroll"
 
   const [form, setForm] = useState({
@@ -46,6 +53,7 @@ export default function SalaryModal({ open, employee, canEdit, onClose, onSaved 
 
   useEffect(() => {
     if (!open || !employeeId) return;
+    setError(""); setMessage(""); setPending(true); setClientRequestId(crypto.randomUUID());
 
     const current = getHourlyRate(employee?.currentSalary);
     setForm({
@@ -115,11 +123,13 @@ export default function SalaryModal({ open, employee, canEdit, onClose, onSaved 
   };
 
   const handleSave = async () => {
+    setError(""); setMessage("");
+    if (!isAdmin && (!selectedGrade || !form.note?.trim())) { setError("Chọn bậc lương và nhập lý do đề xuất."); return; }
     const amount = selectedGrade
       ? Number(selectedGrade.value)
       : numberFromAmountInput(form.baseSalaryPerHour);
     if (!amount || amount <= 0) {
-      alert("Vui lòng chọn bậc lương hoặc nhập mức lương lớn hơn 0.");
+      setError("Vui lòng chọn bậc lương hoặc nhập mức lương lớn hơn 0.");
       return;
     }
     const effectiveFrom = isAdmin
@@ -140,14 +150,16 @@ export default function SalaryModal({ open, employee, canEdit, onClose, onSaved 
 
     setSaving(true);
     try {
-      const res = form.editId
+      const res = !isAdmin ? await api.post(`/employees/${employeeId}/salary-change-requests`, {
+        salaryGradeId: selectedGrade.id, effectiveFrom, reason: form.note.trim(), clientRequestId
+      }) : form.editId
         ? await api.put(`/employees/${employeeId}/salary-coefficients/${form.editId}`, payload)
         : await api.post(`/employees/${employeeId}/salary-coefficients`, payload);
       onSaved?.();
-      alert(res?.data?.message || "Đã lưu hệ số lương. Nếu sửa tháng đã có bảng lương, hãy tạo lại bảng lương tháng đó.");
-      onClose();
+      setMessage(res?.data?.message || "Đã lưu hệ số lương.");
+      setClientRequestId(crypto.randomUUID()); setRefresh(k => k + 1);
     } catch (e) {
-      alert(e?.response?.data?.message || "Lỗi lưu hệ số lương");
+      setError(e?.response?.data?.message || "Lỗi lưu hệ số lương"); setRefresh(k => k + 1);
     } finally {
       setSaving(false);
     }
@@ -204,6 +216,9 @@ export default function SalaryModal({ open, employee, canEdit, onClose, onSaved 
               <Typography variant="small" className="font-semibold text-blue-gray-800 mb-2">
                 Lịch sử cập nhật
               </Typography>
+              {error && <SalaryNotice>{error}</SalaryNotice>}
+              {message && <SalaryNotice tone="info">{message}</SalaryNotice>}
+              {canEdit && <SalaryChangeRequestList employeeId={employeeId} refreshKey={refresh} onPendingChange={setPending} onReviewed={() => { setRefresh(k => k + 1); onSaved?.(); }} />}
               {loading ? (
                 <p className="text-sm text-gray-400 py-4 text-center">Đang tải...</p>
               ) : history.length === 0 ? (
@@ -227,7 +242,7 @@ export default function SalaryModal({ open, employee, canEdit, onClose, onSaved 
                           {row.salaryType === "Monthly" && (
                             <span className="text-xs text-purple-600 font-medium bg-purple-50 px-1.5 py-0.5 rounded">Tháng</span>
                           )}
-                          {idx === 0 && (
+                          {row.id === history.find(h => h.effectiveFrom <= new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Ho_Chi_Minh" }))?.id && (
                             <Chip size="sm" value="Hiện tại" color="blue" className="normal-case shrink-0" />
                           )}
                         </div>
@@ -313,12 +328,12 @@ export default function SalaryModal({ open, employee, canEdit, onClose, onSaved 
                 <MobileField label="Bậc lương" required>
                   <MobileSelect value={form.salaryGradeId} onChange={handleGradeChange}>
                     <option value="">— Chọn bậc lương —</option>
-                    {salaryGrades.map((g) => (
+                    {salaryGrades.filter(g => isAdmin || g.isActive).map((g) => (
                       <option key={g.id} value={g.id}>
                         {g.code}{g.label ? ` · ${g.label}` : ""} — {Number(g.value).toLocaleString("en-US")} đ{g.type === "Hourly" ? "/giờ" : "/tháng"}
                       </option>
                     ))}
-                    <option value="__custom__">✏️ Nhập tay...</option>
+                    {isAdmin && <option value="__custom__">✏️ Nhập tay...</option>}
                   </MobileSelect>
                 </MobileField>
 
@@ -332,7 +347,7 @@ export default function SalaryModal({ open, employee, canEdit, onClose, onSaved 
                   </div>
                 )}
 
-                {(form.salaryGradeId === "__custom__" || salaryGrades.length === 0) && (
+                {isAdmin && (form.salaryGradeId === "__custom__" || salaryGrades.length === 0) && (
                   <>
                     <MobileField label="Loại lương" required>
                       <MobileSelect
@@ -438,9 +453,9 @@ export default function SalaryModal({ open, employee, canEdit, onClose, onSaved 
             <Button
               size="sm"
               onClick={handleSave}
-              disabled={saving || (!form.baseSalaryPerHour && !selectedGrade)}
+              disabled={saving || (!isAdmin && (pending || !selectedGrade)) || (!form.baseSalaryPerHour && !selectedGrade)}
             >
-              {saving ? "Đang lưu..." : (form.editId ? "Lưu sửa bậc lương" : "Lưu bậc lương")}
+              {saving ? "Đang lưu..." : (!isAdmin ? "Gửi đề xuất" : form.editId ? "Lưu sửa bậc lương" : "Lưu bậc lương")}
             </Button>
           )}
         </div>

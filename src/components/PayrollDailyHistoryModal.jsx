@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Typography, Button } from "@material-tailwind/react";
 import api from "@/api";
 import { formatAmount, formatHoursMinutes, formatMoney } from "@/utils/formatMoney";
+import { getStandardWorkDaysInMonth } from "@/utils/dates";
 
 function formatDateVi(iso) {
   if (!iso) return "—";
@@ -51,7 +52,9 @@ export default function PayrollDailyHistoryModal({ open, payrollId, detailId, on
             <Typography variant="small" color="gray">
               {data.employeeName} ({data.employeeCode}) — T.{data.month}/{data.year}
               {" · "}
-              {data.salaryType === "Monthly" ? "Lương tháng" : "Lương giờ"}
+              {data.salaryType === "Monthly"
+                ? `Lương tháng (chuẩn ${data.standardWorkDays || getStandardWorkDaysInMonth(data.year, data.month)} công)`
+                : "Lương giờ"}
             </Typography>
           ) : (
             <Typography variant="small" color="gray">Chi tiết vào/ra theo từng ngày trong kỳ</Typography>
@@ -84,13 +87,17 @@ export default function PayrollDailyHistoryModal({ open, payrollId, detailId, on
                         <td className="px-3 py-2 whitespace-nowrap">
                           <div className="font-medium text-blue-gray-800">{formatDateVi(row.workDate)}</div>
                           {row.holidayName && (
-                            <div className="text-[10px] text-amber-700">
+                            <div className={`text-[10px] ${row.checkIn === "Nghỉ lễ" ? "text-emerald-700 font-medium" : "text-amber-700"}`}>
                               Lễ: {row.holidayName}
-                              {row.holidayMultiplier ? ` ×${row.holidayMultiplier}` : ""}
+                              {row.checkIn === "Nghỉ lễ"
+                                ? " (nghỉ hưởng lương)"
+                                : row.holidayMultiplier ? ` ×${row.holidayMultiplier}` : ""}
                             </div>
                           )}
                         </td>
-                        <td className="px-3 py-2 text-center font-mono text-xs">{row.checkIn}</td>
+                        <td className={`px-3 py-2 text-center font-mono text-xs ${row.checkIn === "Nghỉ lễ" ? "text-emerald-700 font-medium" : ""}`}>
+                          {row.checkIn}
+                        </td>
                         <td className="px-3 py-2 text-center font-mono text-xs">{row.checkOut}</td>
                         <td className="px-3 py-2 text-center whitespace-nowrap">{formatHoursMinutes(row.hours)}</td>
                         <td className="px-3 py-2 text-center">

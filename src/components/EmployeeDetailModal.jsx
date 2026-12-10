@@ -1,6 +1,8 @@
+import { MobileNotice as SalaryNotice } from "@/components/mobile/MobileCard";
+import SalaryChangeRequestList from "./SalaryChangeRequestList";
 import { useEffect, useState, useMemo } from "react";
 import { Typography, Button, Chip } from "@material-tailwind/react";
-import { XMarkIcon } from "@heroicons/react/24/solid";
+import { XMarkIcon, MagnifyingGlassIcon, CheckIcon, BuildingStorefrontIcon } from "@heroicons/react/24/solid";
 import api from "@/api";
 import { useAuth } from "@/context/AuthContext";
 import { MobileField, MobileTextInput, MobileSelect } from "@/components/mobile/MobileCard";
@@ -15,6 +17,7 @@ import {
 } from "@/utils/dates";
 import { EDUCATION_LEVEL_OPTIONS, educationLevelLabel } from "@/utils/employeeHelpers";
 import VietnamAddressPicker from "@/components/VietnamAddressPicker";
+import ChangePasswordModal from "@/components/ChangePasswordModal";
 
 const STATUS_LABELS = { Draft: "Nháp", Approved: "Đã duyệt", Paid: "Đã trả" };
 const STATUS_COLORS = { Draft: "gray", Approved: "blue", Paid: "green" };
@@ -29,12 +32,17 @@ export default function EmployeeDetailModal({ open, employee, stores = [], canEd
   const { currentUser } = useAuth();
   const isAdmin = currentUser?.role === "Admin";
   const [tab, setTab] = useState("info");
+  const [resetPwOpen, setResetPwOpen] = useState(false);
 
   // ── Info state ────────────────────────────────────────────────────────────
   const [bankForm, setBankForm] = useState({ bankAccountNo: "", bankName: "", bankAccountName: "" });
   const [bankSaving, setBankSaving] = useState(false);
   const [infoForm, setInfoForm] = useState({ educationLevel: "", address: "" });
   const [assignmentForm, setAssignmentForm] = useState({ role: "Employee", primaryStoreId: "", storeIds: [] });
+  const [managedStoreIds, setManagedStoreIds] = useState([]);
+  const [managedStoresLoading, setManagedStoresLoading] = useState(false);
+  const [managedStoreQuery, setManagedStoreQuery] = useState("");
+  const [managedStoreFilter, setManagedStoreFilter] = useState("all"); // all | selected
   const [infoSaving, setInfoSaving] = useState(false);
 
   // ── Experience state ──────────────────────────────────────────────────────
@@ -52,6 +60,13 @@ export default function EmployeeDetailModal({ open, employee, stores = [], canEd
   const [salaryGrades, setSalaryGrades] = useState([]);
   const [salaryLoading, setSalaryLoading] = useState(false);
   const [salarySaving, setSalarySaving] = useState(false);
+  const [salaryMessage, setSalaryMessage] = useState("");
+  const [salaryError, setSalaryError] = useState("");
+  const [requestRefresh, setRequestRefresh] = useState(0);
+  const [pendingSalary, setPendingSalary] = useState(true);
+  const [hasInitialSalaryRequest, setHasInitialSalaryRequest] = useState(false);
+  const [clientRequestId, setClientRequestId] = useState(() => crypto.randomUUID());
+  useEffect(() => { setSalaryError(""); setSalaryMessage(""); setPendingSalary(true); setClientRequestId(crypto.randomUUID()); }, [open, employee?.id]);
   const emptySalaryForm = () => ({
     editId: null,
     salaryGradeId: "",
@@ -83,10 +98,10 @@ export default function EmployeeDetailModal({ open, employee, stores = [], canEd
   );
 
   const employeeId = employee?.id;
+  useEffect(() => { if (open) setTab("info"); }, [open, employeeId]);
 
   useEffect(() => {
     if (!open || !employee) return;
-    setTab("info");
     setBankForm({
       bankAccountNo: employee.bankAccountNo || "",
       bankName: employee.bankName || "",
@@ -101,12 +116,43 @@ export default function EmployeeDetailModal({ open, employee, stores = [], canEd
       primaryStoreId: employee.primaryStoreId ? String(employee.primaryStoreId) : "",
       storeIds: employee.primaryStoreId ? [String(employee.primaryStoreId)] : [],
     });
+    setManagedStoreQuery("");
+    setManagedStoreFilter("all");
     setSalaryForm({
       ...emptySalaryForm(),
       baseSalaryPerHour: String(getHourlyRate(employee.currentSalary) ?? ""),
       salaryType: employee.currentSalary?.salaryType || "Monthly",
     });
   }, [open, employee, isAdmin]);
+
+  useEffect(() => {
+    if (!open || !isAdmin || !employeeId) {
+      setManagedStoreIds([]);
+      setManagedStoresLoading(false);
+      return;
+    }
+    if (employee?.role !== "Manager") {
+      setManagedStoreIds([]);
+      setManagedStoresLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setManagedStoresLoading(true);
+    api.get(`/stores/managers/${employeeId}/stores`)
+      .then((res) => {
+        if (!cancelled) {
+          const ids = res?.data?.data?.storeIds;
+          setManagedStoreIds(Array.isArray(ids) ? ids.map(Number) : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setManagedStoreIds([]);
+      })
+      .finally(() => {
+        if (!cancelled) setManagedStoresLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [open, isAdmin, employeeId, employee?.role]);
 
   useEffect(() => {
     if (!open || !employeeId || tab !== "insurance") return;
@@ -156,7 +202,7 @@ export default function EmployeeDetailModal({ open, employee, stores = [], canEd
       } finally { setSalaryLoading(false); }
     };
     load();
-  }, [open, employeeId, tab, canEdit]);
+  }, [open, employeeId, tab, canEdit, requestRefresh]);
 
   useEffect(() => {
     if (!open || !employeeId || tab !== "experience") return;
@@ -167,6 +213,41 @@ export default function EmployeeDetailModal({ open, employee, stores = [], canEd
       .catch(() => {})
       .finally(() => setExpLoading(false));
   }, [open, employeeId, tab]);
+
+  const activeStores = useMemo(
+    () =>
+      stores
+        .filter((s) => s.isActive !== false)
+        .slice()
+        .sort((a, b) => (a.name || "").localeCompare(b.name || "", "vi")),
+    [stores]
+  );
+
+  const selectedManagedStores = useMemo(
+    () => activeStores.filter((s) => managedStoreIds.includes(Number(s.id))),
+    [activeStores, managedStoreIds]
+  );
+
+  const filteredManagedStores = useMemo(() => {
+    const q = managedStoreQuery.trim().toLowerCase();
+    return activeStores.filter((s) => {
+      if (managedStoreFilter === "selected" && !managedStoreIds.includes(Number(s.id))) {
+        return false;
+      }
+      if (!q) return true;
+      return [s.name, s.brand, s.area, s.address]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q));
+    });
+  }, [activeStores, managedStoreQuery, managedStoreFilter, managedStoreIds]);
+
+  const primaryStoreObj = useMemo(
+    () => activeStores.find((s) => String(s.id) === String(assignmentForm.primaryStoreId)) || null,
+    [activeStores, assignmentForm.primaryStoreId]
+  );
+
+  const primaryStoreInManaged =
+    primaryStoreObj != null && managedStoreIds.includes(Number(primaryStoreObj.id));
 
   if (!open || !employee) return null;
 
@@ -185,6 +266,13 @@ export default function EmployeeDetailModal({ open, employee, stores = [], canEd
       onSaved?.();
     } catch (e) { alert(e?.response?.data?.message || "Lỗi lưu ngân hàng"); }
     finally { setBankSaving(false); }
+  };
+
+  const toggleManagedStore = (storeId) => {
+    const sid = Number(storeId);
+    setManagedStoreIds((prev) =>
+      prev.includes(sid) ? prev.filter((id) => id !== sid) : [...prev, sid]
+    );
   };
 
   const saveInfo = async () => {
@@ -217,12 +305,17 @@ export default function EmployeeDetailModal({ open, employee, stores = [], canEd
       };
 
       const res = await api.put(`/employees/${employeeId}`, payload);
-      const warning = res?.data?.data?.warning || res?.data?.warning;
-      if (warning) {
-        alert(warning);
-      } else {
-        alert(res?.data?.message || "Đã lưu thông tin.");
+      let managedMsg = "";
+      if (isAdmin && assignmentForm.role === "Manager") {
+        const mgrRes = await api.put(`/stores/managers/${employeeId}/stores`, {
+          storeIds: managedStoreIds,
+        });
+        managedMsg = mgrRes?.data?.message || "";
       }
+
+      const warning = res?.data?.data?.warning || res?.data?.warning;
+      const baseMsg = warning || res?.data?.message || "Đã lưu thông tin.";
+      alert(managedMsg ? `${baseMsg}\n${managedMsg}` : baseMsg);
       onSaved?.();
     } catch (e) { alert(e?.response?.data?.message || "Lỗi lưu thông tin"); }
     finally { setInfoSaving(false); }
@@ -319,6 +412,10 @@ export default function EmployeeDetailModal({ open, employee, stores = [], canEd
   };
 
   const saveSalary = async () => {
+    setSalaryMessage(""); setSalaryError("");
+    if (!isAdmin && (!selectedGrade || !salaryForm.note?.trim())) {
+      setSalaryError("Chọn bậc lương và nhập lý do đề xuất."); return;
+    }
     const amount = selectedGrade
       ? Number(selectedGrade.value)
       : numberFromAmountInput(salaryForm.baseSalaryPerHour);
@@ -328,7 +425,7 @@ export default function EmployeeDetailModal({ open, employee, stores = [], canEd
     }
     const effectiveFrom = isAdmin
       ? (salaryForm.effectiveFrom || getFirstDayOfCurrentMonthISO())
-      : getFirstDayOfNextMonthISO();
+      : (salaryForm.effectiveFrom || getFirstDayOfNextMonthISO());
     if (isAdmin && (!effectiveFrom || !/^\d{4}-\d{2}-01$/.test(effectiveFrom))) {
       alert("Chọn tháng áp dụng hợp lệ (ngày 1).");
       return;
@@ -348,7 +445,9 @@ export default function EmployeeDetailModal({ open, employee, stores = [], canEd
 
     setSalarySaving(true);
     try {
-      const res = salaryForm.editId
+      const res = !isAdmin
+        ? await api.post(`/employees/${employeeId}/salary-change-requests`, { salaryGradeId: selectedGrade.id, effectiveFrom, reason: salaryForm.note.trim(), clientRequestId })
+        : salaryForm.editId
         ? await api.put(`/employees/${employeeId}/salary-coefficients/${salaryForm.editId}`, payload)
         : await api.post(`/employees/${employeeId}/salary-coefficients`, payload);
       onSaved?.();
@@ -359,10 +458,11 @@ export default function EmployeeDetailModal({ open, employee, stores = [], canEd
       setHistory(histRes.data.data || []);
       setPayrollSummary(payrollRes.data.data || []);
       setSalaryForm(emptySalaryForm());
-      alert(res?.data?.message || "Đã lưu bậc lương. Nếu sửa tháng đã có bảng lương, hãy tạo lại / duyệt lại bảng lương tháng đó.");
+      setSalaryMessage(res?.data?.message || "Đã lưu bậc lương.");
+      setClientRequestId(crypto.randomUUID()); setRequestRefresh(k => k + 1);
     } catch (e) {
-      const msg = e?.response?.data?.message || "Lỗi lưu lương";
-      alert(msg);
+      setSalaryError(e?.response?.data?.message || "Lỗi lưu lương");
+      setRequestRefresh(k => k + 1);
     } finally { setSalarySaving(false); }
   };
 
@@ -381,7 +481,7 @@ export default function EmployeeDetailModal({ open, employee, stores = [], canEd
   return (
     <div className="fixed inset-0 z-[200] flex items-end sm:items-center justify-center p-0 sm:p-4">
       <button type="button" className="absolute inset-0 bg-black/50" onClick={onClose} />
-      <div className="relative bg-white w-full sm:max-w-xl max-h-[92vh] rounded-t-2xl sm:rounded-xl shadow-xl flex flex-col">
+      <div className="relative bg-white w-full sm:max-w-2xl max-h-[92vh] rounded-t-2xl sm:rounded-xl shadow-xl flex flex-col">
 
         {/* Header */}
         <div className="flex items-start justify-between gap-3 p-4 border-b border-blue-gray-100">
@@ -424,7 +524,17 @@ export default function EmployeeDetailModal({ open, employee, stores = [], canEd
                     ["Email", employee.email],
                     ["SĐT", employee.phone || "—"],
                     ["Vai trò", employee.role === "Manager" ? "Quản lý" : employee.role === "Admin" ? "Admin" : "Nhân viên"],
-                    ["Cửa hàng", employee.storeNames?.join(", ") || "—"],
+                    ["Cửa hàng chính", employee.primaryStoreName || employee.storeNames?.join(", ") || "—"],
+                    ...(employee.role === "Manager" && isAdmin
+                      ? [[
+                          "Phụ trách QL",
+                          managedStoresLoading
+                            ? "Đang tải..."
+                            : (selectedManagedStores.length > 0
+                                ? selectedManagedStores.map((s) => s.name).join(", ")
+                                : "Chưa phân công"),
+                        ]]
+                      : []),
                     ["Vào làm", employee.startDate ? formatDateVi(employee.startDate) : "—"],
                     ["Thâm niên", formatTenureVi(employee.startDate)],
                     ["Lương hiện tại", formatHourlyRate(employee.currentSalary)],
@@ -490,59 +600,275 @@ export default function EmployeeDetailModal({ open, employee, stores = [], canEd
                   <div className="bg-blue-gray-50 px-4 py-2 text-xs font-semibold text-blue-gray-600 uppercase tracking-wide">Cập nhật thông tin cá nhân</div>
                   <div className="p-4 space-y-3">
                     {isAdmin && (
-                      <>
-                        <MobileField label="Vai trò">
-                          <MobileSelect
-                            value={assignmentForm.role}
-                            onChange={(e) => setAssignmentForm({ ...assignmentForm, role: e.target.value })}
-                          >
-                            <option value="Employee">Nhân viên</option>
-                            <option value="Manager">Quản lý</option>
-                            <option value="Admin">Admin</option>
-                          </MobileSelect>
-                        </MobileField>
-
-                        <MobileField label="Cửa hàng chính">
-                          <MobileSelect
-                            value={assignmentForm.primaryStoreId}
-                            onChange={(e) => setAssignmentForm({ ...assignmentForm, primaryStoreId: e.target.value })}
-                          >
-                            <option value="">-- Chọn cửa hàng chính --</option>
-                            {stores.filter((s) => s.isActive !== false).map((s) => (
-                              <option key={s.id} value={s.id}>{s.name}</option>
-                            ))}
-                          </MobileSelect>
-                        </MobileField>
-
-                        <div className="rounded-lg border border-blue-gray-100 bg-blue-gray-50 p-3">
-                          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-blue-gray-600">Cửa hàng chính</p>
-                          <div className="space-y-2">
-                            {stores.filter((s) => s.isActive !== false).map((s) => {
-                              const checked = String(assignmentForm.primaryStoreId) === String(s.id);
+                      <div className="space-y-3.5">
+                        <div>
+                          <span className="mb-1.5 block text-xs font-medium text-blue-gray-700">Vai trò</span>
+                          <div className="grid grid-cols-3 gap-1.5 rounded-lg border border-blue-gray-200 bg-blue-gray-50/70 p-1">
+                            {[
+                              ["Employee", "Nhân viên"],
+                              ["Manager", "Quản lý"],
+                              ["Admin", "Admin"],
+                            ].map(([val, label]) => {
+                              const active = assignmentForm.role === val;
                               return (
-                                <label key={s.id} className="flex items-center gap-2 text-sm text-blue-gray-700">
-                                  <input
-                                    type="radio"
-                                    name="primary-store-radio"
-                                    checked={checked}
-                                    onChange={() => {
-                                      setAssignmentForm({
-                                        ...assignmentForm,
-                                        primaryStoreId: String(s.id),
-                                        storeIds: [String(s.id)],
-                                      });
-                                    }}
-                                  />
-                                  {s.name}
-                                </label>
+                                <button
+                                  key={val}
+                                  type="button"
+                                  aria-pressed={active}
+                                  onClick={() => setAssignmentForm({ ...assignmentForm, role: val })}
+                                  className={`min-h-[38px] rounded-md px-2.5 py-1.5 text-sm font-medium transition-all active:scale-[0.98] ${
+                                    active
+                                      ? "bg-blue-gray-900 text-white shadow-sm"
+                                      : "text-blue-gray-600 hover:bg-white hover:text-blue-gray-900"
+                                  }`}
+                                >
+                                  {label}
+                                </button>
                               );
                             })}
                           </div>
-                          <p className="mt-2 text-[11px] text-blue-gray-500">
-                            Hệ thống chỉ chấp nhận 1 cửa hàng chính cho mỗi nhân viên. Khi đổi cửa hàng, áp dụng từ ngày 1 tháng sau để tránh ảnh hưởng lương đang chạy.
-                          </p>
                         </div>
-                      </>
+
+                        {/* Section A: Cửa hàng chính */}
+                        <div className="rounded-xl border border-blue-gray-200/80 bg-white p-3.5 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <BuildingStorefrontIcon className="w-4 h-4 text-blue-gray-500" />
+                              <span className="text-xs font-semibold uppercase tracking-wide text-blue-gray-700">
+                                Cửa hàng chính
+                              </span>
+                            </div>
+                            <span className="rounded-full bg-blue-gray-50 border border-blue-gray-200 px-2 py-0.5 text-[11px] font-medium text-blue-gray-600">
+                              Tính lương · Chọn 1
+                            </span>
+                          </div>
+                          <MobileSelect
+                            value={assignmentForm.primaryStoreId}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setAssignmentForm({
+                                ...assignmentForm,
+                                primaryStoreId: val,
+                                storeIds: val ? [val] : [],
+                              });
+                            }}
+                          >
+                            <option value="">-- Chọn cửa hàng chính --</option>
+                            {activeStores.map((s) => (
+                              <option key={s.id} value={s.id}>{s.name}</option>
+                            ))}
+                          </MobileSelect>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-[11px] text-blue-gray-500">
+                              Đổi từ CH cũ sang CH mới áp dụng từ ngày 1 tháng sau.
+                            </p>
+                            {assignmentForm.role === "Manager" && primaryStoreObj && !primaryStoreInManaged && (
+                              <button
+                                type="button"
+                                onClick={() => toggleManagedStore(primaryStoreObj.id)}
+                                className="text-xs font-medium text-blue-600 hover:text-blue-800 hover:underline"
+                              >
+                                + Thêm vào CH phụ trách
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Section B: Cửa hàng quản lý phụ trách */}
+                        {assignmentForm.role === "Manager" && (
+                          <div className="rounded-xl border border-blue-200/80 bg-blue-50/30 p-3.5 space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-xs font-semibold uppercase tracking-wide text-blue-gray-800">
+                                  Cửa hàng quản lý phụ trách
+                                </span>
+                                <span className="rounded-full bg-green-50 border border-green-200 px-2 py-0.5 text-[11px] font-medium text-green-700">
+                                  Áp dụng ngay
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2.5">
+                                <span className="text-xs font-semibold text-blue-700">
+                                  {managedStoreIds.length} đã chọn
+                                </span>
+                                {managedStoreIds.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setManagedStoreIds([])}
+                                    className="text-xs text-red-500 hover:underline"
+                                  >
+                                    Bỏ chọn hết
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            {selectedManagedStores.length > 0 ? (
+                              <div className="flex flex-wrap gap-1.5">
+                                {selectedManagedStores.map((s) => {
+                                  const isPrimary = String(s.id) === String(assignmentForm.primaryStoreId);
+                                  return (
+                                    <span
+                                      key={s.id}
+                                      className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-white pl-2.5 pr-1.5 py-1 text-xs font-medium text-blue-900 shadow-sm"
+                                    >
+                                      <span>{s.name}</span>
+                                      {isPrimary && (
+                                        <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
+                                          CH chính
+                                        </span>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => toggleManagedStore(s.id)}
+                                        aria-label={`Bỏ ${s.name}`}
+                                        className="rounded-full p-0.5 text-blue-400 hover:bg-blue-50 hover:text-blue-700"
+                                      >
+                                        <XMarkIcon className="w-3.5 h-3.5" />
+                                      </button>
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            ) : !managedStoresLoading ? (
+                              <p className="text-xs text-blue-gray-500">
+                                Chưa chọn cửa hàng phụ trách nào — tick chọn bên dưới.
+                              </p>
+                            ) : null}
+
+                            <div className="flex flex-col sm:flex-row gap-2">
+                              <div className="relative flex-1">
+                                <MagnifyingGlassIcon className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-blue-gray-400" />
+                                <input
+                                  type="text"
+                                  value={managedStoreQuery}
+                                  onChange={(e) => setManagedStoreQuery(e.target.value)}
+                                  placeholder="Tìm nhanh cửa hàng theo tên, thương hiệu, khu vực..."
+                                  className="w-full rounded-lg border border-blue-gray-200 bg-white py-2 pl-8 pr-8 text-sm text-blue-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                                />
+                                {managedStoreQuery && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setManagedStoreQuery("")}
+                                    aria-label="Xóa tìm kiếm"
+                                    className="absolute right-2 top-2 rounded p-0.5 text-blue-gray-400 hover:text-blue-gray-700"
+                                  >
+                                    <XMarkIcon className="w-4 h-4" />
+                                  </button>
+                                )}
+                              </div>
+                              <div className="shrink-0 inline-flex rounded-lg border border-blue-gray-200 bg-white p-0.5">
+                                {[
+                                  ["all", `Tất cả (${activeStores.length})`],
+                                  ["selected", `Đã chọn (${selectedManagedStores.length})`],
+                                ].map(([val, label]) => {
+                                  const active = managedStoreFilter === val;
+                                  return (
+                                    <button
+                                      key={val}
+                                      type="button"
+                                      onClick={() => setManagedStoreFilter(val)}
+                                      className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                                        active
+                                          ? "bg-blue-600 text-white"
+                                          : "text-blue-gray-600 hover:bg-blue-gray-50"
+                                      }`}
+                                    >
+                                      {label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            <div className="rounded-lg border border-blue-gray-200 bg-white overflow-hidden">
+                              {managedStoresLoading ? (
+                                <p className="py-6 text-center text-xs text-blue-gray-400">
+                                  Đang tải danh sách cửa hàng phụ trách...
+                                </p>
+                              ) : filteredManagedStores.length === 0 ? (
+                                <p className="py-6 text-center text-xs text-blue-gray-400">
+                                  {managedStoreFilter === "selected"
+                                    ? "Chưa có cửa hàng nào được chọn."
+                                    : "Không tìm thấy cửa hàng phù hợp."}
+                                </p>
+                              ) : (
+                                <div className="max-h-60 overflow-y-auto divide-y divide-blue-gray-50">
+                                  {filteredManagedStores.map((s) => {
+                                    const checked = managedStoreIds.includes(Number(s.id));
+                                    const isPrimary = String(s.id) === String(assignmentForm.primaryStoreId);
+                                    const meta = [s.brand, s.area].filter(Boolean).join(" · ");
+                                    return (
+                                      <div
+                                        key={s.id}
+                                        className={`group flex items-center justify-between gap-3 px-3 py-2.5 min-h-[44px] transition-colors ${
+                                          checked ? "bg-blue-50/70" : "hover:bg-blue-gray-50/70"
+                                        }`}
+                                      >
+                                        <label className="flex flex-1 min-w-0 items-center gap-2.5 cursor-pointer">
+                                          <input
+                                            type="checkbox"
+                                            className="sr-only"
+                                            checked={checked}
+                                            onChange={() => toggleManagedStore(s.id)}
+                                          />
+                                          <span
+                                            className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                                              checked
+                                                ? "border-blue-600 bg-blue-600 text-white"
+                                                : "border-blue-gray-300 bg-white group-hover:border-blue-400"
+                                            }`}
+                                          >
+                                            {checked && <CheckIcon className="w-3 h-3" />}
+                                          </span>
+                                          <span className="min-w-0 flex-1">
+                                            <span
+                                              className={`block truncate text-sm ${
+                                                checked ? "font-semibold text-blue-gray-900" : "font-medium text-blue-gray-800"
+                                              }`}
+                                            >
+                                              {s.name}
+                                            </span>
+                                            {meta && (
+                                              <span className="block truncate text-[11px] text-blue-gray-500">
+                                                {meta}
+                                              </span>
+                                            )}
+                                          </span>
+                                        </label>
+                                        <div className="shrink-0 flex items-center gap-1.5">
+                                          {isPrimary ? (
+                                            <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[11px] font-semibold text-blue-800">
+                                              CH chính
+                                            </span>
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setAssignmentForm((prev) => ({
+                                                  ...prev,
+                                                  primaryStoreId: String(s.id),
+                                                  storeIds: [String(s.id)],
+                                                }))
+                                              }
+                                              className="rounded-md border border-blue-gray-200 bg-white px-2 py-1 text-[11px] font-medium text-blue-gray-600 hover:border-blue-300 hover:text-blue-700 transition-colors"
+                                            >
+                                              Đặt CH chính
+                                            </button>
+                                          )}
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+
+                            <p className="text-[11px] text-blue-gray-500">
+                              1 quản lý có thể phụ trách nhiều cửa hàng và 1 cửa hàng có thể có nhiều quản lý.
+                            </p>
+                          </div>
+                        )}
+                      </div>
                     )}
 
                     <MobileField label="Trình độ">
@@ -563,6 +889,27 @@ export default function EmployeeDetailModal({ open, employee, stores = [], canEd
                       {infoSaving ? "Đang lưu..." : "Lưu thông tin"}
                     </Button>
                   </div>
+                </div>
+              )}
+
+              {isAdmin && (
+                <div className="rounded-xl border border-blue-gray-100 overflow-hidden">
+                  <div className="bg-blue-gray-50 px-4 py-2 text-xs font-semibold text-blue-gray-600 uppercase tracking-wide">
+                    Mật khẩu tài khoản
+                  </div>
+                  <div className="p-4 flex flex-wrap items-center justify-between gap-3">
+                    <Typography variant="small" className="text-blue-gray-600">
+                      Admin có thể đặt lại mật khẩu mới cho tài khoản <span className="font-semibold">{employee.username}</span>.
+                    </Typography>
+                    <Button size="sm" variant="outlined" color="blue" onClick={() => setResetPwOpen(true)}>
+                      Đổi mật khẩu tài khoản này
+                    </Button>
+                  </div>
+                  <ChangePasswordModal
+                    open={resetPwOpen}
+                    onClose={() => setResetPwOpen(false)}
+                    employee={employee}
+                  />
                 </div>
               )}
             </div>
@@ -810,6 +1157,9 @@ export default function EmployeeDetailModal({ open, employee, stores = [], canEd
           {/* ── Tab: Bậc lương ────────────────────────────────────────────── */}
           {tab === "salary" && (
             <div className="space-y-4">
+              {salaryError && <SalaryNotice>{salaryError}</SalaryNotice>}
+              {salaryMessage && <SalaryNotice tone="info">{salaryMessage}</SalaryNotice>}
+              {canEdit && <SalaryChangeRequestList key={employeeId} employeeId={employeeId} refreshKey={requestRefresh} onPendingChange={setPendingSalary} onInitialChange={setHasInitialSalaryRequest} onReviewed={() => { setRequestRefresh(k => k + 1); onSaved?.(); }} />}
               {salaryLoading ? (
                 <p className="text-sm text-gray-400 py-8 text-center">Đang tải...</p>
               ) : (<>
@@ -833,7 +1183,7 @@ export default function EmployeeDetailModal({ open, employee, stores = [], canEd
                               {row.salaryType === "Monthly" && (
                                 <span className="text-xs text-purple-600 font-medium bg-purple-50 px-1.5 py-0.5 rounded">Tháng</span>
                               )}
-                              {idx === 0 && <Chip size="sm" value="Hiện tại" color="blue" className="normal-case shrink-0" />}
+                              {row.id === history.find(h => h.effectiveFrom <= new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Ho_Chi_Minh" }))?.id && <Chip size="sm" value="Hiện tại" color="blue" className="normal-case shrink-0" />}
                             </div>
                             {isAdmin && canEdit && (
                               <button
@@ -866,7 +1216,7 @@ export default function EmployeeDetailModal({ open, employee, stores = [], canEd
                   <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-3 space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <Typography variant="small" className="font-semibold text-blue-gray-900">
-                        {salaryForm.editId ? "Sửa bậc lương" : "Cập nhật bậc lương"}
+                        {!isAdmin ? "Đề xuất bậc lương" : salaryForm.editId ? "Sửa bậc lương" : "Cập nhật bậc lương"}
                       </Typography>
                       {salaryForm.editId && (
                         <button
@@ -899,19 +1249,19 @@ export default function EmployeeDetailModal({ open, employee, stores = [], canEd
                         </p>
                       </MobileField>
                     ) : (
-                      <p className="text-xs text-blue-gray-600">
-                        Áp dụng từ <strong>{formatDateVi(getFirstDayOfNextMonthISO())}</strong> (ngày 1 tháng sau).
-                      </p>
+                      <MobileField label="Tháng áp dụng" required>
+                        <input aria-label="Tháng áp dụng đề xuất" type="month" min={toMonthInputValue(!history.length && hasInitialSalaryRequest ? getFirstDayOfCurrentMonthISO() : getFirstDayOfNextMonthISO())} value={toMonthInputValue(salaryForm.effectiveFrom)} onChange={e => setSalaryForm({ ...salaryForm, effectiveFrom: fromMonthInputValue(e.target.value) })} className="w-full rounded-lg border border-blue-gray-200 bg-white px-2.5 py-2 text-sm text-blue-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30" />
+                      </MobileField>
                     )}
                     <MobileField label="Bậc lương" required>
                       <MobileSelect value={salaryForm.salaryGradeId} onChange={handleGradeChange}>
                         <option value="">— Chọn bậc lương —</option>
-                        {salaryGrades.map((g) => (
+                        {salaryGrades.filter(g => isAdmin || g.isActive).map((g) => (
                           <option key={g.id} value={g.id}>
                             {g.code}{g.label ? ` · ${g.label}` : ""} — {Number(g.value).toLocaleString("en-US")} đ{g.type === "Hourly" ? "/giờ" : "/tháng"}
                           </option>
                         ))}
-                        <option value="__custom__">✏️ Nhập tay...</option>
+                        {isAdmin && <option value="__custom__">✏️ Nhập tay...</option>}
                       </MobileSelect>
                     </MobileField>
                     {selectedGrade && (
@@ -938,7 +1288,7 @@ export default function EmployeeDetailModal({ open, employee, stores = [], canEd
                         <p className="text-amber-500 text-xs mt-1">Hệ thống sẽ kiểm tra tự động khi lưu.</p>
                       </div>
                     )}
-                    {(salaryForm.salaryGradeId === "__custom__" || salaryGrades.length === 0) && (
+                    {isAdmin && (salaryForm.salaryGradeId === "__custom__" || salaryGrades.length === 0) && (
                       <>
                         <MobileField label="Loại lương" required>
                           <MobileSelect
@@ -959,14 +1309,14 @@ export default function EmployeeDetailModal({ open, employee, stores = [], canEd
                         </MobileField>
                       </>
                     )}
-                    <MobileField label="Lý do / ghi chú">
+                    <MobileField label={isAdmin ? "Lý do / ghi chú" : "Lý do đề xuất"} required={!isAdmin}>
                       <MobileTextInput value={salaryForm.note}
                         onChange={(e) => setSalaryForm({ ...salaryForm, note: e.target.value })}
                         placeholder="Lý do tăng lương..." />
                     </MobileField>
                     <Button size="sm" onClick={saveSalary}
-                      disabled={salarySaving || (!salaryForm.baseSalaryPerHour && !selectedGrade)}>
-                      {salarySaving ? "Đang lưu..." : (salaryForm.editId ? "Lưu sửa bậc lương" : "Lưu bậc lương")}
+                      disabled={salarySaving || (!isAdmin && (pendingSalary || !selectedGrade)) || (!salaryForm.baseSalaryPerHour && !selectedGrade)}>
+                      {salarySaving ? "Đang gửi..." : !isAdmin ? "Gửi đề xuất" : (salaryForm.editId ? "Lưu sửa bậc lương" : "Lưu bậc lương")}
                     </Button>
                   </div>
                 )}

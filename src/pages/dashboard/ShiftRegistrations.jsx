@@ -403,6 +403,7 @@ export default function ShiftRegistrations() {
   const [selectedDayRegs, setSelectedDayRegs] = useState([]);
   const [autoScheduling, setAutoScheduling] = useState(false);
   const [blockedNotice, setBlockedNotice] = useState("");
+  const [storesLoadError, setStoresLoadError] = useState(false);
 
   useEffect(() => {
     api.get("/config/shift-templates?activeOnly=true")
@@ -494,20 +495,32 @@ export default function ShiftRegistrations() {
         ? Promise.resolve(null)
         : (showEmployeeCalendar
           ? fetchStoreOptions(api)
-          : fetchStores(api, { isAdmin: canViewOps && isAdmin }));
+          : fetchStores(api, { isAdmin: canViewOps && isAdmin }))
+          .then((list) => {
+            setStoresLoadError(false);
+            return list || [];
+          })
+          .catch(() => {
+            setStoresLoadError(true);
+            return null;
+          });
+
+      const regsPromise = api.get(`/shift-registrations${qs ? `?${qs}` : ""}`);
+      const summaryPromise = canViewOps
+        ? api.get(`/shift-registrations/staffing-summary?${summaryParams}`).catch(() => null)
+        : Promise.resolve(null);
+      const laborPromise = canViewOps
+        ? api.get(`/shift-registrations/day-labor-summary?${summaryParams}`).catch(() => null)
+        : Promise.resolve(null);
 
       const [regRes, storeList, summaryRes, laborRes] = await Promise.all([
-        api.get(`/shift-registrations${qs ? `?${qs}` : ""}`),
+        regsPromise,
         storeListPromise,
-        canViewOps
-          ? api.get(`/shift-registrations/staffing-summary?${summaryParams}`)
-          : Promise.resolve(null),
-        canViewOps
-          ? api.get(`/shift-registrations/day-labor-summary?${summaryParams}`)
-          : Promise.resolve(null),
+        summaryPromise,
+        laborPromise,
       ]);
       setRegs(regRes.data.data || []);
-      if (!silent && storeList) setStores(storeList || []);
+      if (!silent && storeList !== null) setStores(storeList);
       const storeSource = storeList ?? stores;
       if (summaryRes?.data?.data || laborRes?.data?.data) {
         applySummaryData(summaryRes, laborRes, storeSource);
@@ -590,6 +603,12 @@ export default function ShiftRegistrations() {
   );
 
   const handleAutoSchedule = async () => {
+    if (stores.length === 0) {
+      alert(storesLoadError
+        ? "Không tải được danh sách cửa hàng. Vui lòng tải lại trang."
+        : "Tài khoản quản lý hiện chưa được gán phụ trách cửa hàng nào.");
+      return;
+    }
     const storeId = filterStore || (stores.length === 1 ? String(stores[0].id) : "");
     if (!storeId) {
       alert("Chọn cửa hàng trước khi tự xếp lịch.");
@@ -759,7 +778,14 @@ export default function ShiftRegistrations() {
                 : <>Nhấn <strong>Tự xếp lịch tuần</strong>: reset → xếp lại (≤4 NV/ca). <strong>+ Chọn NV</strong> / ô trống: QL phân ca thay NV chưa tự đăng ký — NV thấy trên app như đã đăng ký.</>}
             </Typography>
           )}
-          {canViewOps && !showEmployeeCalendar && !loading && gridRegs.length === 0 && (
+          {canViewOps && !showEmployeeCalendar && !loading && !isAdmin && stores.length === 0 && (
+            <MobileNotice tone={storesLoadError ? "error" : "warning"} className="mt-2">
+              {storesLoadError
+                ? "Không tải được danh sách cửa hàng. Vui lòng tải lại trang."
+                : "Tài khoản quản lý hiện chưa được gán phụ trách cửa hàng đang hoạt động nào. Liên hệ Admin ở mục Cửa hàng hoặc hồ sơ Nhân viên để phân công (dữ liệu ca đã xếp của cửa hàng vẫn được giữ nguyên)."}
+            </MobileNotice>
+          )}
+          {canViewOps && !showEmployeeCalendar && !loading && (isAdmin || stores.length > 0) && gridRegs.length === 0 && (
             <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
               Không có đăng ký ca tuần này tại <strong>{managerStoreName || "cửa hàng đang lọc"}</strong>.
               Kiểm tra tuần đang xem (mũi tên ‹ ›) và bộ lọc <strong>Trạng thái</strong> (để «Tất cả TT» nếu ca mới chờ duyệt).

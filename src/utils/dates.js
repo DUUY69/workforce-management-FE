@@ -80,3 +80,16 @@ export function formatTenureVi(startDateIso) {
   if (rem === 0) return `${years} năm`;
   return `${years} năm ${rem} tháng`;
 }
+
+/** Số ngày công chuẩn trong tháng = tổng ngày trong tháng - số ngày Chủ nhật (24/25/26/27). */
+export function getStandardWorkDaysInMonth(year, month) {
+  const y = Number(year);
+  const m = Number(month);
+  if (!Number.isInteger(y) || !Number.isInteger(m) || y < 1 || m < 1 || m > 12) return 26;
+  const daysInMonth = new Date(y, m, 0).getDate();
+  let sundays = 0;
+  for (let day = 1; day <= daysInMonth; day += 1) {
+    if (new Date(y, m - 1, day).getDay() === 0) sundays += 1;
+  }
+  return daysInMonth - sundays;
+}

@@ -16,14 +16,14 @@ function defaultConfirmTimes(record) {
   return { in: toTime24(record.actualCheckIn), out: toTime24(record.actualCheckOut) };
 }
 
-function ReviewPanel({ record, onSaved, confirming, setConfirming }) {
+function ReviewPanel({ record, isAdmin, onSaved, onRequestAdjustment, confirming, setConfirming }) {
   const init = defaultConfirmTimes(record);
   const [checkIn, setCheckIn] = useState(init.in);
   const [checkOut, setCheckOut] = useState(init.out);
   const [note, setNote] = useState(record.note || "");
   const suggested = defaultConfirmTimes(record);
   const isOverride =
-    toTime24(checkIn) !== toTime24(suggested.in) || toTime24(checkOut) !== toTime24(suggested.out);
+    isAdmin && (toTime24(checkIn) !== toTime24(suggested.in) || toTime24(checkOut) !== toTime24(suggested.out));
 
   useEffect(() => {
     const d = defaultConfirmTimes(record);
@@ -33,13 +33,16 @@ function ReviewPanel({ record, onSaved, confirming, setConfirming }) {
   }, [record]);
 
   const submit = async (absent = false) => {
-    if (!absent && (!isValidTime24(checkIn) || !isValidTime24(checkOut))) {
+    const targetIn = isAdmin ? checkIn : suggested.in;
+    const targetOut = isAdmin ? checkOut : suggested.out;
+    if (!absent && (!isValidTime24(targetIn) || !isValidTime24(targetOut))) {
       alert("Giờ không hợp lệ. Gõ 0600 hoặc 06:00 (24h).");
       return;
     }
-    const in24 = toTime24(checkIn);
-    const out24 = toTime24(checkOut);
+    const in24 = toTime24(targetIn);
+    const out24 = toTime24(targetOut);
     const overrideNow =
+      isAdmin &&
       !absent &&
       (in24 !== toTime24(suggested.in) || out24 !== toTime24(suggested.out));
     const msg = absent
@@ -108,33 +111,43 @@ function ReviewPanel({ record, onSaved, confirming, setConfirming }) {
               </tr>
               <tr className="border-t-2 border-green-300 bg-green-50/60">
                 <td className="px-3 py-3 font-semibold text-green-800">QL xác nhận</td>
-                <td className="px-3 py-2 text-center">
-                  <TimeInput24 value={checkIn} onChange={setCheckIn} className={isOverride ? overrideInputCls : inputCls} />
-                </td>
-                <td className="px-3 py-2 text-center">
-                  <TimeInput24 value={checkOut} onChange={setCheckOut} className={isOverride ? overrideInputCls : inputCls} />
-                </td>
+                {isAdmin ? (
+                  <>
+                    <td className="px-3 py-2 text-center">
+                      <TimeInput24 value={checkIn} onChange={setCheckIn} className={isOverride ? overrideInputCls : inputCls} />
+                    </td>
+                    <td className="px-3 py-2 text-center">
+                      <TimeInput24 value={checkOut} onChange={setCheckOut} className={isOverride ? overrideInputCls : inputCls} />
+                    </td>
+                  </>
+                ) : (
+                  <>
+                    <td className="px-3 py-3 text-center font-mono font-semibold text-green-800">{toTime24(suggested.in)}</td>
+                    <td className="px-3 py-3 text-center font-mono font-semibold text-green-800">{toTime24(suggested.out)}</td>
+                  </>
+                )}
               </tr>
             </tbody>
           </table>
         </div>
 
         <p className="mt-3 text-[11px] text-blue-gray-500 leading-snug">
-          Quy tắc gợi ý: vào sớm → giờ ca ĐK · vào trễ → giờ thực · ra sớm → giờ thực · ra trễ → giờ ca ĐK (không vượt ca). QL có thể sửa trước khi xác nhận.
+          {isAdmin
+            ? "Quy tắc gợi ý: vào sớm → giờ ca ĐK · vào trễ → giờ thực · ra sớm → giờ thực · ra trễ → giờ ca ĐK (không vượt ca). Admin có thể sửa trước khi xác nhận."
+            : "Quy tắc gợi ý: vào sớm → giờ ca ĐK · vào trễ → giờ thực · ra sớm → giờ thực · ra trễ → giờ ca ĐK. Nếu cần sửa khác gợi ý, bấm «Giải trình sửa giờ» để gửi Admin duyệt."}
         </p>
         {isOverride && (
           <div className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
-            <strong>Cờ bất thường:</strong> giờ QL đang lệch gợi ý ({toTime24(suggested.in)}–{toTime24(suggested.out)}).
-            Khi xác nhận, Admin sẽ thấy cảnh báo để kiểm tra (cố tình sửa hay NV thật sự làm ngoài ca).
+            <strong>Cờ bất thường:</strong> giờ đang lệch gợi ý ({toTime24(suggested.in)}–{toTime24(suggested.out)}).
           </div>
         )}
         <label className="block mt-3 text-sm">
-          <span className="font-medium text-blue-gray-700">Ghi chú (nếu sửa giờ)</span>
+          <span className="font-medium text-blue-gray-700">Ghi chú</span>
           <input
             type="text"
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            placeholder="Lý do chỉnh giờ..."
+            placeholder={isAdmin ? "Lý do chỉnh giờ..." : "Ghi chú xác nhận (tuỳ chọn)..."}
             className="mt-1.5 w-full rounded-lg border border-blue-gray-200 px-3 py-2 text-sm"
           />
         </label>
@@ -145,9 +158,15 @@ function ReviewPanel({ record, onSaved, confirming, setConfirming }) {
           disabled={confirming === record.id} onClick={() => submit(true)}>
           Không đi làm
         </Button>
+        {!isAdmin && onRequestAdjustment && (
+          <Button size="lg" variant="outlined" color="blue" className="normal-case flex-1"
+            disabled={confirming === record.id} onClick={() => onRequestAdjustment(record)}>
+            Giải trình sửa giờ
+          </Button>
+        )}
         <Button size="lg" color="green" className="normal-case flex-1 shadow-md"
           disabled={confirming === record.id} onClick={() => submit(false)}>
-          {confirming === record.id ? "Đang lưu..." : "Xác nhận giờ"}
+          {confirming === record.id ? "Đang lưu..." : isAdmin ? "Xác nhận giờ" : "Xác nhận đúng giờ"}
         </Button>
       </div>
     </div>
@@ -158,8 +177,10 @@ export default function AttendanceReviewModal({
   open,
   records = [],
   initialIndex = 0,
+  isAdmin = false,
   onClose,
   onSaved,
+  onRequestAdjustment,
 }) {
   const [index, setIndex] = useState(0);
   const [confirmingId, setConfirmingId] = useState(null);
@@ -220,7 +241,9 @@ export default function AttendanceReviewModal({
         <ReviewPanel
           key={current.id}
           record={current}
+          isAdmin={isAdmin}
           onSaved={handleSaved}
+          onRequestAdjustment={onRequestAdjustment}
           confirming={confirmingId}
           setConfirming={setConfirmingId}
         />

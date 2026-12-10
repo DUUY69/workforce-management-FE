@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useSortableTable } from "@/hooks/useSortableTable";
 import SortIcon from "@/components/SortIcon";
@@ -10,6 +10,8 @@ import { mergeAdjacentShifts, mergeDayBoardRows, attendanceForShiftBlock } from 
 import { MobileCard, MobileListShell, MobileRow } from "@/components/mobile/MobileCard";
 import AttendanceReviewModal from "@/components/AttendanceReviewModal";
 import AttendanceManualModal from "@/components/AttendanceManualModal";
+import AttendanceAdjustmentRequestList from "@/components/AttendanceAdjustmentRequestList";
+import AttendanceAdjustmentRequestDetailModal from "@/components/AttendanceAdjustmentRequestDetailModal";
 import FaceRecognitionHistoryModal from "@/components/FaceRecognitionHistoryModal";
 import AttendanceManagerDayTable from "@/components/AttendanceManagerDayTable";
 import QrAttendanceScannerModal from "@/components/QrAttendanceScannerModal";
@@ -57,6 +59,11 @@ export default function Attendance() {
   const [faceHistoryEmp, setFaceHistoryEmp] = useState(null);
   const [qrModalOpen, setQrModalOpen] = useState(false);
   const [activePunchShift, setActivePunchShift] = useState(null);
+  const [showAdjustments, setShowAdjustments] = useState(false);
+  const [adjustmentRefresh, setAdjustmentRefresh] = useState(0);
+  const [pendingAdjustmentCount, setPendingAdjustmentCount] = useState(0);
+  const [selectedAdjustmentId, setSelectedAdjustmentId] = useState(null);
+  const autoExpandedAdjustmentsRef = useRef(false);
 
   const monthRange = (isoDate) => {
     const [y, m] = isoDate.split("-").map(Number);
@@ -91,6 +98,9 @@ export default function Attendance() {
         showEmployeePunch && !viewMonth
           ? api.get(`/attendance/my-today?workDate=${filterDate}`)
           : Promise.resolve({ data: { data: null } }),
+        canOperate
+          ? api.get(`/attendance-adjustment-requests?status=Pending&pageSize=1${filterStore ? `&storeId=${filterStore}` : ""}`)
+          : Promise.resolve({ data: { data: { pendingCount: 0 } } }),
       ];
       const results = await Promise.all(reqs);
       setRecords(results[0].data.data || []);
@@ -98,8 +108,14 @@ export default function Attendance() {
       setPendingReview(results[2].data.data || []);
       setDayBoard(results[3].data.data || []);
       setMyToday(results[4].data.data || null);
+      const adjPending = results[5]?.data?.data?.pendingCount ?? 0;
+      setPendingAdjustmentCount(adjPending);
+      if (isAdmin && !isActingAsEmployee && adjPending > 0 && !autoExpandedAdjustmentsRef.current) {
+        autoExpandedAdjustmentsRef.current = true;
+        setShowAdjustments(true);
+      }
     } catch { } finally { if (!silent) setLoading(false); }
-  }, [filterDate, filterStore, viewMonth, canViewOps, isAdmin, flaggedOnly, showEmployeePunch, canOperate]);
+  }, [filterDate, filterStore, viewMonth, canViewOps, isAdmin, isActingAsEmployee, flaggedOnly, showEmployeePunch, canOperate]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -215,6 +231,43 @@ export default function Attendance() {
 
   return (
     <div className="mt-4">
+      {canOperate && (
+        <Card className="border border-blue-gray-100 mb-4">
+          <div className="p-4 border-b flex items-center justify-between gap-2">
+            <button
+              type="button"
+              className="text-sm font-semibold text-blue-gray-800 py-1 flex items-center gap-2"
+              onClick={() => setShowAdjustments((v) => !v)}
+              aria-expanded={showAdjustments}
+            >
+              <span>Giải trình chấm công</span>
+              {pendingAdjustmentCount > 0 && (
+                <Chip
+                  size="sm"
+                  color="amber"
+                  value={`${pendingAdjustmentCount} chờ duyệt`}
+                  className="normal-case"
+                />
+              )}
+              <span className="text-xs font-normal text-blue-gray-500">
+                · {showAdjustments ? "Thu gọn" : "Mở"}
+              </span>
+            </button>
+          </div>
+          {showAdjustments && (
+            <div className="p-4">
+              <AttendanceAdjustmentRequestList
+                stores={stores}
+                refreshKey={adjustmentRefresh}
+                onPendingCountChange={setPendingAdjustmentCount}
+                onReviewed={() => {
+                  load({ silent: true });
+                }}
+              />
+            </div>
+          )}
+        </Card>
+      )}
       <Card className="border border-blue-gray-100">
         <div className="p-4 border-b">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -357,21 +410,23 @@ export default function Attendance() {
 
           {canViewOps && isAdmin && !viewMonth && (
             <div className="px-4 py-2 border-b bg-blue-gray-50 text-xs text-blue-gray-600">
-              Admin chỉ xem giám sát — QL cửa hàng thực hiện xác nhận chấm công.
+              Admin toàn quyền duyệt giải trình từ QL, chấm hộ, sửa giờ và xóa bản ghi chấm công.
             </div>
           )}
 
-          {/* Chỉ Manager: hướng dẫn + day board + pending review */}
+          {/* Chỉ Manager/Admin: hướng dẫn + day board + pending review */}
           {showManagerDayTable && (
             <AttendanceManagerDayTable
               workDate={filterDate}
               rows={mergedDayBoard}
               pendingCount={pendingReview.length}
+              isAdmin={isAdmin && !isActingAsEmployee}
               loading={loading}
               eodLoading={eodLoading}
               onConfirmRow={openConfirmForRow}
               onManualRecord={(row) => setManualRow(row)}
               onEditConfirmed={(row) => setManualRow({ ...row, editMode: true })}
+              onViewAdjustment={(id) => setSelectedAdjustmentId(id)}
               onMarkAbsent={(row) => handleMarkAbsentShift(row.shiftRegistrationId, row.employeeName)}
               onEndOfDay={handleEndOfDay}
               onDelete={handleDelete}
@@ -415,7 +470,7 @@ export default function Attendance() {
                         value={r.reviewStatusLabel || r.reviewStatus} className="w-fit ml-auto normal-case" />
                     </MobileRow>
                   )}
-                  {canOperate && (
+                  {isAdmin && !isActingAsEmployee && (
                     <button type="button" onClick={() => handleDelete(r.id)} className="text-xs text-red-500 font-medium pt-1 border-t border-blue-gray-100 w-full text-left">
                       Xóa
                     </button>
@@ -439,7 +494,7 @@ export default function Attendance() {
                     <th className="px-4 py-2.5 text-center cursor-pointer select-none hover:bg-blue-700" onClick={() => handleSort("workedHours")}>Số giờ <SortIcon active={sortKey === "workedHours"} dir={sortDir} /></th>
                     <th className="px-4 py-2.5 text-center">Duyệt</th>
                     <th className="px-4 py-2.5 text-center">TT</th>
-                    {canOperate && <th className="px-4 py-2.5 text-center">Thao tác</th>}
+                    {isAdmin && !isActingAsEmployee && <th className="px-4 py-2.5 text-center">Thao tác</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -482,7 +537,7 @@ export default function Attendance() {
                       <td className="px-4 py-2.5 text-center">
                         <Chip size="sm" color={statusColors[r.status] || "gray"} value={statusLabel(r)} className="w-fit mx-auto normal-case" />
                       </td>
-                      {canOperate && (
+                      {isAdmin && !isActingAsEmployee && (
                         <td className="px-4 py-2.5 text-center">
                           <button onClick={() => handleDelete(r.id)} className="text-xs text-red-500 hover:underline">Xóa</button>
                         </td>
@@ -500,16 +555,42 @@ export default function Attendance() {
         open={reviewModalOpen && pendingReview.length > 0}
         records={pendingReview}
         initialIndex={reviewIndex}
+        isAdmin={isAdmin && !isActingAsEmployee}
         onClose={() => setReviewModalOpen(false)}
         onSaved={() => load({ silent: true })}
+        onRequestAdjustment={(rec) => {
+          setReviewModalOpen(false);
+          setManualRow({
+            ...rec,
+            attendanceId: rec.id,
+            punchStatus: "PendingReview",
+            editMode: true,
+          });
+        }}
       />
 
       <AttendanceManualModal
         open={!!manualRow}
         row={manualRow}
+        isAdmin={isAdmin && !isActingAsEmployee}
         onClose={() => setManualRow(null)}
-        onSaved={() => load({ silent: true })}
+        onSaved={() => {
+          load({ silent: true });
+          setAdjustmentRefresh((k) => k + 1);
+        }}
       />
+
+      {selectedAdjustmentId && (
+        <AttendanceAdjustmentRequestDetailModal
+          id={selectedAdjustmentId}
+          isAdmin={isAdmin && !isActingAsEmployee}
+          onClose={() => setSelectedAdjustmentId(null)}
+          onReviewed={() => {
+            load({ silent: true });
+            setAdjustmentRefresh((k) => k + 1);
+          }}
+        />
+      )}
 
       <FaceRecognitionHistoryModal
         open={!!faceHistoryEmp}

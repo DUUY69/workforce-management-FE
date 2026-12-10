@@ -90,6 +90,7 @@ export default function Cameras() {
         standardWorkHoursPerDay: s.standardWorkHoursPerDay,
         overtimeRateMultiplier: s.overtimeRateMultiplier,
         managerEmployeeId: s.managerEmployeeId,
+        managerEmployeeIds: s.managerEmployeeIds,
         checkinCameraRtsp: s._rtsp,
         checkinCameraEnabled: s._enabled,
         checkinRoi: s._roi,
